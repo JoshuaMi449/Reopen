@@ -6,7 +6,7 @@ import { autoStartAll, initGatewayHooks, startAdoptedWatch, stopAllRuntimes, syn
 import { getSettings } from './store'
 import { refreshShortcuts } from './shortcuts'
 import { initTray } from './tray'
-import { createWindow, isQuitConfirmed, markQuitConfirmed, showMainWindow } from './window'
+import { createWindow, getMainWindow, isQuitConfirmed, markQuitConfirmed, showMainWindow } from './window'
 import { stopGateway } from './gateway'
 
 // 开发用：REOPEN_USER_DATA_DIR 指向独立目录时，dev 实例与已安装的正式版互不干扰
@@ -67,9 +67,14 @@ app.whenReady().then(() => {
     // 隐藏状态下点 Dock 没反应（用户反馈「启动台的 app 打不开」）
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
-    } else {
-      showMainWindow()
+      return
     }
+    // 切回窗口所在 Space、系统恢复活跃应用时也会发 activate：此时窗口已经可见，
+    // 再走 showMainWindow() 会 app.focus({steal:true}) + show()，把焦点从用户正在
+    // 点击的应用手里抢回来（切屏回来窗口自动置顶的根因）。只有窗口隐藏/最小化才唤起；
+    // 可见时点 Dock，macOS 自己会把窗口所在 Space 带到前台，无需应用代码抢。
+    const win = getMainWindow()
+    if (!win || !win.isVisible() || win.isMinimized()) showMainWindow()
   })
 })
 
