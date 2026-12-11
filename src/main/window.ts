@@ -66,14 +66,17 @@ export function noteActivationPolicy(policy: 'regular' | 'accessory'): void {
   activationPolicy = policy
 }
 
-/** 托盘形态：主窗口可见 → Regular（Dock+应用菜单+可激活）；隐藏/销毁 → Accessory
- *  （纯菜单栏，无 Dock 不抢焦点）。托盘关闭时钉死 Regular（Dock 是唯一入口，切
- *  Accessory 会让应用彻底不可达）；非 macOS 跳过。实验已排除身份切换与非活跃屏
- *  冻结的关联（41bf59c），动态切换安全。 */
+/** 托盘开启时始终 Accessory（纯菜单栏）：窗口可见也不切 Regular。
+ *  Regular 应用会被 macOS 当成该 Space 的「活跃应用」——从别的桌面切回来时系统会
+ *  自动激活它、把窗口按栈序前置并抢走焦点（点企业微信菜单栏图标跳转时企业微信被
+ *  压在下面，2026-12-11 日志实锤：activate→focus→show 全来自系统）。Accessory
+ *  不参与 Dock/Cmd+Tab 的应用切换，切 Space 时不会被系统恢复成前台。
+ *  托盘关闭时钉死 Regular（Dock 是唯一入口）；非 macOS 跳过。 */
 function setDockMode(docked: boolean): void {
   if (process.platform !== 'darwin') return
-  if (docked) applyActivationPolicy('regular')
-  else if (getSettings().trayEnabled) applyActivationPolicy('accessory')
+  void docked
+  if (getSettings().trayEnabled) applyActivationPolicy('accessory')
+  else applyActivationPolicy('regular')
 }
 
 export function createWindow(): void {
@@ -149,12 +152,12 @@ export function createWindow(): void {
 
   // TCC 预热弹窗只在窗口前台时出现：第一次获得焦点才触发（后台启动会被系统吞掉，
   // 2026-09-07 用户反馈预热弹窗没出现）；每个签名只弹一次，已授权静默通过
-  mainWindow.on('show', () => {
-    windowHidden = false
-    setDockMode(true)
-  })
+  // 以下窗口事件一律不做身份切换：macOS 在切换 Space 时会让窗口触发 hide/show
+  // （窗口离开/回到当前桌面），在锁屏、系统调度时也可能触发 focus。每次真实的
+  // setActivationPolicy 切换都会让 macOS 重新激活应用并把窗口顶到最前——所以身份
+  // 只由显式操作切换：hideMainWindow（收进托盘）→ accessory，showMainWindow → regular。
+  // 2026-12-11 日志实锤：切 Space 往返一次就会 setActivationPolicy(accessory)→(regular)。
   mainWindow.on('focus', () => {
-    setDockMode(true)
     prewarmTccAccess()
   })
 
@@ -169,6 +172,9 @@ export function createWindow(): void {
   // 托盘形态：窗口隐藏（hideMainWindow/Cmd+H 都汇聚到这里）或销毁（closeToTray 关）→
   // 回 Accessory。最小化走 'minimize' 不触发 hide → 保持 Regular、Dock 保留（标准 macOS 行为）
   mainWindow.on('hide', () => {
+    // Space 切换触发的 hide：窗口仍是 visible（只是不在当前桌面），不能当作用户隐藏
+    if (mainWindow?.isVisible()) return
+    // 真正隐藏（Cmd+H / closeToTray）：此时 isVisible 已为 false
     windowHidden = true
     setDockMode(false)
   })
@@ -189,7 +195,7 @@ export function createWindow(): void {
 }
 
 /** 显示主窗口（托盘面板"打开主窗口"、⌥+R 等调用；可附带菜单动作）。
- *  托盘形态：显示即切 Regular（Dock 出现、应用可激活、左上角应用菜单）；
+ *  托盘开启时应用常驻 Accessory（菜单栏形态），显示窗口不切身份（见 setDockMode）；
  *  activate=false 用于首启/重建自动显示——只 show 不抢焦点（开机自启不打断用户） */
 export function showMainWindow(action?: string, activate = true): void {
   if (!mainWindow || mainWindow.isDestroyed()) createWindow()
@@ -198,6 +204,7 @@ export function showMainWindow(action?: string, activate = true): void {
     pendingActivate ||= activate
     return
   }
+  windowHidden = false
   setDockMode(true)
   mainWindow?.show()
   if (activate) {
@@ -209,9 +216,12 @@ export function showMainWindow(action?: string, activate = true): void {
   }
 }
 
-/** 隐藏主窗口：hide 事件里切回 Accessory（托盘形态，见 createWindow 事件注册） */
+/** 显式隐藏主窗口（收进托盘/Cmd+H）：这里才切回 Accessory；Space 切换的系统
+ *  hide 事件不切（见 createWindow 事件注册处的说明） */
 export function hideMainWindow(): void {
+  windowHidden = true
   mainWindow?.hide()
+  setDockMode(false)
 }
 
 /** 全局快捷键：窗口可见且聚焦 → 隐藏；否则唤起（PRD 3.6 全局唤起窗口） */
