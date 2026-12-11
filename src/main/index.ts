@@ -6,7 +6,14 @@ import { autoStartAll, initGatewayHooks, startAdoptedWatch, stopAllRuntimes, syn
 import { getSettings } from './store'
 import { refreshShortcuts } from './shortcuts'
 import { initTray } from './tray'
-import { createWindow, getMainWindow, isQuitConfirmed, markQuitConfirmed, showMainWindow } from './window'
+import {
+  createWindow,
+  getMainWindow,
+  isMainWindowHidden,
+  isQuitConfirmed,
+  markQuitConfirmed,
+  showMainWindow
+} from './window'
 import { stopGateway } from './gateway'
 
 // 开发用：REOPEN_USER_DATA_DIR 指向独立目录时，dev 实例与已安装的正式版互不干扰
@@ -69,12 +76,14 @@ app.whenReady().then(() => {
       createWindow()
       return
     }
-    // 切回窗口所在 Space、系统恢复活跃应用时也会发 activate：此时窗口已经可见，
-    // 再走 showMainWindow() 会 app.focus({steal:true}) + show()，把焦点从用户正在
-    // 点击的应用手里抢回来（切屏回来窗口自动置顶的根因）。只有窗口隐藏/最小化才唤起；
-    // 可见时点 Dock，macOS 自己会把窗口所在 Space 带到前台，无需应用代码抢。
+    // 切回窗口所在 Space、系统恢复活跃应用时也会发 activate：此时窗口还好好的，再走
+    // showMainWindow() 会 app.focus({steal:true}) + show()，把焦点从用户正在点击的应用
+    // 手里抢回来（切屏回来窗口自动置顶的根因）。只有应用自己隐藏过（托盘/Cmd+H）或
+    // 最小化才唤起；用 isMainWindowHidden() 而不是 isVisible()——窗口留在别的 Space
+    // 时 isVisible() 也是 false，会把这个场景又误判成「该唤起」（2026-12-11 复现）。
+    // 窗口可见时点 Dock，macOS 自己会把窗口所在 Space 带到前台，无需应用代码抢。
     const win = getMainWindow()
-    if (!win || !win.isVisible() || win.isMinimized()) showMainWindow()
+    if (!win || win.isDestroyed() || isMainWindowHidden() || win.isMinimized()) showMainWindow()
   })
 })
 

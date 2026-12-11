@@ -14,6 +14,15 @@ let windowReady = false
 let pendingAction: string | undefined
 let pendingActivate = false
 
+/** 主窗口是否被应用主动隐藏（win.hide() / Cmd+H / 收进托盘）。不能拿 isVisible()
+ *  判断：窗口留在别的 Space 时 isVisible() 也是 false，切屏时会被误判成「窗口收起来了」
+ *  而强行唤起（activate → showMainWindow → 抢焦点置顶，2026-12-11 用户复现） */
+let windowHidden = false
+
+export function isMainWindowHidden(): boolean {
+  return windowHidden
+}
+
 export function markQuitting(): void {
   quitting = true
 }
@@ -69,6 +78,7 @@ function setDockMode(docked: boolean): void {
 
 export function createWindow(): void {
   windowReady = false
+  windowHidden = false
   // 默认尺寸按主屏工作区 55% 宽、16:10 比例（默认再宽一点，比例=电脑屏幕比例）
   const { workArea } = screen.getPrimaryDisplay()
   const winWidth = Math.min(Math.max(Math.round(workArea.width * 0.55), 1200), 2000)
@@ -139,7 +149,10 @@ export function createWindow(): void {
 
   // TCC 预热弹窗只在窗口前台时出现：第一次获得焦点才触发（后台启动会被系统吞掉，
   // 2026-09-07 用户反馈预热弹窗没出现）；每个签名只弹一次，已授权静默通过
-  mainWindow.on('show', () => setDockMode(true))
+  mainWindow.on('show', () => {
+    windowHidden = false
+    setDockMode(true)
+  })
   mainWindow.on('focus', () => {
     setDockMode(true)
     prewarmTccAccess()
@@ -155,7 +168,10 @@ export function createWindow(): void {
 
   // 托盘形态：窗口隐藏（hideMainWindow/Cmd+H 都汇聚到这里）或销毁（closeToTray 关）→
   // 回 Accessory。最小化走 'minimize' 不触发 hide → 保持 Regular、Dock 保留（标准 macOS 行为）
-  mainWindow.on('hide', () => setDockMode(false))
+  mainWindow.on('hide', () => {
+    windowHidden = true
+    setDockMode(false)
+  })
   mainWindow.on('closed', () => setDockMode(false))
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
